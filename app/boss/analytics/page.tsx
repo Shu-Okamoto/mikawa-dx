@@ -955,7 +955,9 @@ function DailyRow({ row, isTotal, isAvg, yoyAmt }: {
     : row.dow === 6 ? '#1A5276'
     : '#2C2C2A'
   const weight = isTotal || isAvg ? 600 : 500
-  const cell = (n: number) => n > 0 ? yen(n) : '—'
+  // 0 は「データなし」として '—'。マイナス(餅売上 < もち注文分 の入力ミス)は
+  // 隠すとロス率だけが跳ねて原因が分からないので、そのまま金額で出す。
+  const cell = (n: number) => n !== 0 ? yen(n) : '—'
 
   return (
     <tr style={{ background: bg, borderTop: isAvg ? '2px solid #E5E1D8' : '1px solid #F0ECE3' }}>
@@ -1162,7 +1164,9 @@ function CategoryPast3YearsTable({ pastYears, currentYear }: {
   currentYear?: PastYearEntry
 }) {
   const avg = avgPastYears(pastYears)
-  const cell = (n: number) => n > 0 ? yen(n) : '—'
+  // 0 は「データなし」として '—'。マイナス(餅売上 < もち注文分 の入力ミス)は
+  // 隠すとロス率だけが跳ねて原因が分からないので、そのまま金額で出す。
+  const cell = (n: number) => n !== 0 ? yen(n) : '—'
   type Row = { key: string; label: string; isAvg?: boolean; isCurrent?: boolean;
     entry: {
       byStore: Record<string, PastYearStoreEntry>; total: PastYearStoreEntry
@@ -1328,7 +1332,9 @@ function CategoryRow({ row, isTotal, yoyProjByStore }: {
     : '#2C2C2A'
   const weight = isTotal ? 600 : 500
 
-  const cell = (n: number) => n > 0 ? yen(n) : '—'
+  // 0 は「データなし」として '—'。マイナス(餅売上 < もち注文分 の入力ミス)は
+  // 隠すとロス率だけが跳ねて原因が分からないので、そのまま金額で出す。
+  const cell = (n: number) => n !== 0 ? yen(n) : '—'
 
   return (
     <tr style={{ background: bg, borderTop:'1px solid #F0ECE3' }}>
@@ -1630,21 +1636,27 @@ function WeatherBarChart({ name, entries }: { name: string; entries: WeatherEntr
 // 列: 日付 | 西店(出荷/売上/ロス率) | 南店(出荷/売上/ロス率) | 本部合計(出荷/売上/ロス率)
 // 行: 各日 + 合計 (粒度=月のみ日別、粒度=年は月別、粒度=日は当日1行)
 // ロス率 = (出荷 − 売上) / 出荷  (出荷=0 のときは「—」)
-// kind で惣菜 / 餅を切替 (出荷=shipmentSouzai/shipmentMochi, 売上=souzai/mochi)
+// kind で惣菜 / 餅を切替。売上は config の sold() で決める(餅はもち注文分を除く)
 // =====================================
 
 const LOSS_CONFIG = {
   souzai: {
-    title  : '🥬 惣菜ロス 一覧',
-    desc   : 'ロス率 = (惣菜出荷 − 惣菜売上) / 惣菜出荷',
-    shipKey: 'shipmentSouzai' as const,
-    soldKey: 'souzai'         as const,
+    title    : '🥬 惣菜ロス 一覧',
+    desc     : 'ロス率 = (惣菜出荷 − 惣菜売上) / 惣菜出荷',
+    shipKey  : 'shipmentSouzai' as const,
+    soldLabel: '売上',
+    sold     : (b: Bucket) => b.souzai,
   },
   mochi: {
-    title  : '🍡 餅ロス 一覧',
-    desc   : 'ロス率 = (餅出荷 − 餅売上) / 餅出荷',
-    shipKey: 'shipmentMochi'  as const,
-    soldKey: 'mochi'          as const,
+    title    : '🍡 餅ロス 一覧',
+    desc     : 'ロス率 = (餅出荷 − 餅売上※) / 餅出荷　※もち注文分を除く',
+    shipKey  : 'shipmentMochi'  as const,
+    soldLabel: '売上(注文分除く)',
+    // もち注文分は予約注文ぶんで店頭の売れ残りとは関係ないため、餅売上から除く。
+    // もち注文分は餅売上の内訳なので通常はマイナスにならない。入力の取り違えで
+    // マイナスになったときは丸めずそのまま出す(日別の合計が合計行と一致し、
+    // 数字のおかしい日が見つけられる)。
+    sold     : (b: Bucket) => b.mochi - b.mochiOrder,
   },
 }
 type LossKind = keyof typeof LOSS_CONFIG
@@ -1700,13 +1712,13 @@ function LossTable({ data, kind }: { data: ApiData; kind: LossKind }) {
             </tr>
             <tr>
               <th style={thSubStyle}>出荷</th>
-              <th style={thSubStyle}>売上</th>
+              <th style={thSubStyle}>{cfg.soldLabel}</th>
               <th style={thSubStyle}>ロス率</th>
               <th style={thSubStyle}>出荷</th>
-              <th style={thSubStyle}>売上</th>
+              <th style={thSubStyle}>{cfg.soldLabel}</th>
               <th style={thSubStyle}>ロス率</th>
               <th style={{ ...thSubStyle, background:'#FBF8F2' }}>出荷</th>
-              <th style={{ ...thSubStyle, background:'#FBF8F2' }}>売上</th>
+              <th style={{ ...thSubStyle, background:'#FBF8F2' }}>{cfg.soldLabel}</th>
               <th style={{ ...thSubStyle, background:'#FBF8F2' }}>ロス率</th>
             </tr>
           </thead>
@@ -1727,7 +1739,7 @@ function LossRow({ row, cfg, isTotal }: {
 }) {
   const total = sumStores(row.byStore)
   const curShip = total[cfg.shipKey]
-  const curSold = total[cfg.soldKey]
+  const curSold = cfg.sold(total)
   const curRate = lossRate(curShip, curSold)
 
   const bg = isTotal ? '#FBF8F2'
@@ -1739,7 +1751,9 @@ function LossRow({ row, cfg, isTotal }: {
     : row.dow === 6 ? '#1A5276'
     : '#2C2C2A'
   const weight = isTotal ? 600 : 500
-  const cell = (n: number) => n > 0 ? yen(n) : '—'
+  // 0 は「データなし」として '—'。マイナス(餅売上 < もち注文分 の入力ミス)は
+  // 隠すとロス率だけが跳ねて原因が分からないので、そのまま金額で出す。
+  const cell = (n: number) => n !== 0 ? yen(n) : '—'
 
   return (
     <tr style={{ background: bg, borderTop:'1px solid #F0ECE3' }}>
@@ -1760,7 +1774,7 @@ function LossRow({ row, cfg, isTotal }: {
       {STORES.map((s) => {
         const b = row.byStore[s] ?? emptyBucket()
         const ship = b[cfg.shipKey]
-        const sold = b[cfg.soldKey]
+        const sold = cfg.sold(b)
         const rate = lossRate(ship, sold)
         return (
           <Fragment key={s}>
